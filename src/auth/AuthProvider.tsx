@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { AuthError, User } from '@supabase/supabase-js'
 import type { ProfileRow, SchoolRow } from '../lib/database.types'
 import { supabase, supabaseConfigurationError } from '../lib/supabase'
+import { isValidUsername, normalizeUsername } from '../lib/username'
 
 export type AuthStatus = 'loading' | 'signed_out' | 'student' | 'moderator' | 'onboarding' | 'profile_error' | 'unsupported_role' | 'configuration_error'
 type OnboardingDetails = Pick<ProfileRow, 'username' | 'display_name' | 'preferred_subjects'> & {
@@ -217,10 +218,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signUp = useCallback(async ({ email, password, username, displayName }: { email: string; password: string; username: string; displayName: string }) => {
     if (!supabase) throw new Error(supabaseConfigurationError ?? 'Supabase is not configured.')
+    const normalizedUsername = normalizeUsername(username)
+    if (!isValidUsername(normalizedUsername)) {
+      throw new Error('Use 3–24 letters, numbers, or underscores for your username.')
+    }
     const { data, error: signUpError } = await supabase.auth.signUp({
       email: email.trim(),
       password,
-      options: { data: { username: username.trim().toLowerCase(), display_name: displayName.trim() } },
+      options: { data: { username: normalizedUsername, display_name: displayName.trim() } },
     })
     if (signUpError) throw new Error(friendlyAuthError(signUpError))
     if (!data.session) return 'confirmation_required'
@@ -240,10 +245,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const saveOnboarding = useCallback(async (details: OnboardingDetails) => {
     if (!supabase || !user) throw new Error('Your session has expired. Please sign in again.')
+    const normalizedUsername = normalizeUsername(details.username)
+    if (!isValidUsername(normalizedUsername)) {
+      throw new Error('Use 3–24 letters, numbers, or underscores for your username.')
+    }
     const { data, error: updateError } = await supabase
       .from('profiles')
       .update({
-        username: details.username.trim().toLowerCase(),
+        username: normalizedUsername,
         display_name: details.display_name.trim(),
         country: details.country.trim(),
         academic_level: details.academic_level.trim(),
