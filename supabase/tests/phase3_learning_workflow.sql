@@ -57,6 +57,30 @@ begin
 end;
 $$;
 
+-- Create the cross-question explanation as the local test database owner. This
+-- fixture exists only in the test transaction and is rolled back at the end.
+do $$
+declare
+  student_b uuid := current_setting('peersolve.test.student_b_id')::uuid;
+  subject_id uuid := current_setting('peersolve.test.subject_id')::uuid;
+  other_question_id uuid;
+  other_explanation_id uuid;
+begin
+  insert into public.questions (author_id, title, description, subject_id, difficulty, xp_reward)
+  values (student_b, 'Phase 3 cross-question acceptance fixture',
+    'Synthetic question used to ensure an explanation cannot be accepted on a different question.',
+    subject_id, 'easy', 15)
+  returning id into other_question_id;
+
+  insert into public.explanations (question_id, author_id, content)
+  values (other_question_id, student_b,
+    'Synthetic explanation attached only to the second question for this rollback test.')
+  returning id into other_explanation_id;
+
+  perform set_config('peersolve.test.other_question_explanation_id', other_explanation_id::text, true);
+end;
+$$;
+
 set local row_security = on;
 set local role authenticated;
 select set_config('request.jwt.claim.sub', current_setting('peersolve.test.student_a_id'), true);
@@ -73,6 +97,7 @@ declare
   q_medium uuid;
   q_hard uuid;
   explanation_b uuid;
+  other_question_explanation uuid := current_setting('peersolve.test.other_question_explanation_id')::uuid;
   prior_explanation_count integer;
   prior_step_count integer;
   v_count integer;
@@ -81,6 +106,37 @@ begin
   if current_user <> 'authenticated' or auth.uid() <> a_id then
     raise exception 'Student A JWT simulation failed';
   end if;
+
+  if pg_catalog.has_function_privilege('anon', 'public.accept_question_explanation(uuid,uuid)', 'EXECUTE')
+    or not pg_catalog.has_function_privilege('authenticated', 'public.accept_question_explanation(uuid,uuid)', 'EXECUTE') then
+    raise exception 'Acceptance RPC execution grants are not restricted to authenticated users';
+  end if;
+
+  -- Even a valid question owner cannot accept their own explanation.
+  begin
+    perform public.accept_question_explanation(v_question_id, explanation_a);
+    raise exception 'Question owner accepted their own explanation';
+  exception when insufficient_privilege then null;
+  end;
+
+  -- RPC execution by an authenticated database role still rejects a missing JWT subject.
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config('request.jwt.claims', '{"role":"authenticated"}', true);
+  if auth.uid() is not null then raise exception 'Unauthenticated JWT simulation unexpectedly returned a user'; end if;
+  begin
+    perform public.accept_question_explanation(v_question_id, explanation_b);
+    raise exception 'Unauthenticated caller accepted an explanation';
+  exception when insufficient_privilege then null;
+  end;
+  perform set_config('request.jwt.claim.sub', a_id::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', a_id, 'role', 'authenticated')::text, true);
+
+  -- A valid explanation ID from a different question must not be accepted.
+  begin
+    perform public.accept_question_explanation(v_question_id, other_question_explanation);
+    raise exception 'Explanation from another question was accepted';
+  exception when invalid_parameter_value then null;
+  end;
 
   -- Question creation is allowed; bounty values come from difficulty in SQL.
   insert into public.questions (author_id, title, description, subject_id, difficulty)
@@ -184,8 +240,13 @@ begin
   perform set_config('request.jwt.claim.sub', a_id::text, true);
   perform set_config('request.jwt.claims', jsonb_build_object('sub', a_id, 'role', 'authenticated')::text, true);
   perform public.accept_question_explanation(v_question_id, explanation_b);
+  -- Repeating acceptance must retain one selected peer explanation and solved status.
+  perform public.accept_question_explanation(v_question_id, explanation_b);
   select status into v_status from public.questions where id = v_question_id;
-  if v_status <> 'solved' or not (select is_selected from public.explanations where id = explanation_b) then
+  if v_status <> 'solved'
+    or not (select is_selected from public.explanations where id = explanation_b)
+    or (select count(*) from public.explanations where question_id = v_question_id and is_selected) <> 1
+    or exists (select 1 from public.explanations where id = explanation_a and is_selected) then
     raise exception 'Acceptance did not select the answer and solve the question';
   end if;
 

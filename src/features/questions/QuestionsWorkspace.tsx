@@ -194,7 +194,7 @@ function QuestionDetails({ questionId, currentUserId, currentRole, onBack, onNot
           {!!explanation.steps.length && <div className="step-work"><b>Step by step</b><ol>{explanation.steps.map((step: ExplanationStepRow) => <li key={step.id}><strong>{step.title}</strong><br/>{step.content}</li>)}</ol></div>}
           <div className="explanation-actions">
             {currentRole === 'student' && <button disabled={own || busyId === explanation.row.id} onClick={() => void handleVote(explanation.row.id)}><ThumbsUp size={15}/>{explanation.hasVoted ? 'Helpful' : 'Helpful'} <b>{explanation.row.helpful_count}</b>{explanation.hasVoted ? ' · voted' : ''}</button>}
-            {currentRole === 'student' && owner && !explanation.row.is_selected && row.status !== 'closed' && <button className="select-best" disabled={busyId === explanation.row.id} onClick={async () => {
+            {currentRole === 'student' && owner && !own && !explanation.row.is_selected && row.status !== 'closed' && <button className="select-best" disabled={busyId === explanation.row.id} onClick={async () => {
               setBusyId(explanation.row.id)
               try { await acceptExplanation(row.id, explanation.row.id); await reload(); onChanged(); onNotify('Explanation accepted. The question is now solved.') }
               catch (caught) { onNotify(caught instanceof Error ? caught.message : 'The explanation could not be accepted.') }
