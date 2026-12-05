@@ -13,3 +13,26 @@
 .question-workspace-page{margin-top:18px}.detail-page .back-link{margin-bottom:12px}.step-composer{display:flex;flex-direction:column;gap:13px}.step-field-label,.step-editor-row label{display:flex;flex-direction:column;gap:6px;color:#655f72;font-size:9px;font-weight:700}.step-field-label textarea,.step-editor-row textarea,.step-editor-row input{width:100%;border:1px solid #e9e6ef;border-radius:8px;padding:10px;background:#fff;color:#494457;font-family:inherit;font-size:10px;line-height:1.6;resize:vertical}.step-field-label textarea:focus,.step-editor-row textarea:focus,.step-editor-row input:focus{outline:3px solid #f0eaff;border-color:#b7a6ed}.step-editor-heading{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #f0eef3;padding-top:11px;color:#514c61;font-size:10px}.step-editor-row{display:grid;grid-template-columns:minmax(120px,.65fr) minmax(180px,1.35fr) auto;align-items:end;gap:9px;border:1px solid #efedf3;border-radius:9px;padding:10px}.step-remove,.delete-explanation{border:1px solid #eeeaf2;border-radius:7px;background:#fff;color:#938b9e;padding:7px 9px;font-size:9px}.step-remove:disabled{opacity:.45}.explanation-actions .delete-explanation{display:inline-flex;align-items:center;gap:5px}.explanation-actions .delete-explanation:hover{color:#ae4b53;border-color:#efd6d8}.accepted-label{display:inline-flex;align-items:center;gap:4px;color:#477d5b;font-style:normal}.edit-explanation{margin-top:8px}.step-work li strong{color:#514c61}.step-work li{margin:7px 0;line-height:1.65}.detail-description{white-space:pre-wrap}.question-card .difficulty{margin-left:6px}
 @media(max-width:640px){.step-editor-row{grid-template-columns:1fr}.step-remove{justify-self:start}.question-workspace-page{padding-left:0;padding-right:0}.detail-grid{grid-template-columns:1fr}.detail-rail{order:-1}}
 
+/* Authentication lifecycle controls */
+.password-visibility{border:0;background:transparent;color:#8d879a;padding:5px;display:grid;place-items:center;border-radius:5px;cursor:pointer}
+.password-visibility:hover{color:#6949ca;background:#f5f2fb}
+.auth-text-button{border:0;background:transparent;color:#7052ca;font-size:9px;font-weight:700;padding:7px;cursor:pointer}
+.auth-text-button:hover{text-decoration:underline}
+.forgot-password{display:block;margin:8px auto 0}
+.auth-tabs button:focus-visible,.auth-text-button:focus-visible,.password-visibility:focus-visible,.primary-button:focus-visible,.auth-secondary:focus-visible{outline:3px solid #c8b9f4;outline-offset:2px}
+.confirmation-inline{text-align:center;padding:15px 5px 3px}
+.confirmation-inline .auth-state-icon,.reset-password-card>.auth-state-icon{margin:0 auto 12px}
+.confirmation-inline h2{font:700 16px Manrope,sans-serif;color:#2a263e;margin:0 0 8px}
+.confirmation-inline p,.reset-password-card>p,.reset-form>p{font-size:10px;line-height:1.7;color:#817b90}
+.confirmation-inline .auth-notice{margin:12px 0;text-align:left}
+.confirmation-inline .auth-submit{margin-top:12px}
+.reset-password-card{width:min(420px,100%);text-align:left}
+.reset-password-card>.brand{margin-bottom:24px}
+.reset-password-card h1{text-align:center;font:700 20px Manrope,sans-serif;color:#2a263e;margin:10px 0}
+.reset-password-card>p{text-align:center}
+.reset-form{margin-top:16px;text-align:left}
+.reset-form .auth-text-button{align-self:center}
+.auth-state-card .auth-error{margin-top:10px}
+@media(max-width:760px){.auth-page{min-height:100dvh}.auth-panel{padding-top:22px;padding-bottom:20px}.onboarding-page,.auth-state-page{min-height:100dvh}.auth-state-card{width:min(410px,100%)}.reset-password-card{padding:22px 18px}}
+@media(max-width:420px){.auth-panel{padding-left:14px;padding-right:14px}.auth-copy h1{font-size:22px}.auth-state-actions{flex-wrap:wrap}.confirmation-inline p{overflow-wrap:anywhere}}
+
