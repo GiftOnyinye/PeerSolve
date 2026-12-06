@@ -59,5 +59,6 @@ For a fresh disposable database, apply these files manually, one at a time, as t
 4. `supabase/migrations/20261128120000_phase3_student_learning_workflow.sql`.
 5. `supabase/migrations/20261202164500_database_privacy_hardening.sql`.
 6. `supabase/migrations/20261205120000_prevent_self_accepting_explanations.sql`.
+7. `supabase/migrations/20261206120000_phase4_product_workflows.sql`.
 
 The compatibility setup has a preflight guard and must not be rerun after installation. Existing local databases already through the database privacy migration should run only the new forward migration. These instructions do not apply any migration automatically.

@@ -80,3 +80,24 @@ npm run supabase:status
 `.gitignore` excludes `.env` files (except `.env.example`), `node_modules`, build outputs, Supabase temporary state, and local signing keys from normal Git tracking. The project copy of `.env` is ignored; never include it in a source archive. Ignore rules do not filter arbitrary manually-created ZIP files, so build an archive from a clean source checkout and inspect its file list before sharing. `.env.example` contains placeholders, not credentials.
 
 The existing [`setup_postgres_compat.sql`](setup_postgres_compat.sql) is a different, local-PostgreSQL-only test shim. It is not needed by the Docker Supabase stack and does not provide Supabase Auth or the Data API.
+
+## Phase 4 workflow migration and rollback test
+
+The Phase 4 forward migration is `supabase/migrations/20261206120000_phase4_product_workflows.sql`. Apply it manually only after reviewing it, following the existing migration sequence and without resetting the database. This local setup guidance does not authorize applying it to any hosted project.
+
+The Phase 4 rollback test uses Student A, Student B, and a subject UUID created by the Phase 2.5 disposable fixture preparation. It verifies unanswered-question editing, protected status fields, report submission and duplicate handling, moderator-only report review, notification recipient privacy, and report review attribution. Synthetic rows and the temporary moderator role change are rolled back.
+
+After manually applying the Phase 4 migration to the disposable local database, copy the Student A, Student B, and subject UUIDs from the Phase 2.5 fixture preparation and run from the repository root. Use the interactive `-W` prompt; do not put a password in this command.
+
+```powershell
+psql -W -X -h 127.0.0.1 -p 5432 -U postgres -d peersolve_local `
+  -v disposable_project_confirmation="I CONFIRM THIS IS DISPOSABLE" `
+  -v student_a_id="<student-a-uuid>" `
+  -v student_b_id="<student-b-uuid>" `
+  -v subject_id="<subject-uuid>" `
+  -f supabase/tests/phase4_product_workflows.sql
+```
+
+The script refuses any database other than `peersolve_local`, a non-`postgres` runner, missing Phase 2.5 marker, wrong confirmation phrase, or fixtures that are not existing student profiles. It ends with `ROLLBACK` and leaves no test rows or role changes behind. The script is documentation/code only until someone runs it.
+
+This phase intentionally does not award XP, issue badges, provide rankings, or delete questions. Stored XP and earned badge rows are displayed only when present; no sample leaderboard is shown. Explanation removal remains available through the existing secured RPC. Question deletion remains unavailable because the schema currently performs cascading hard deletion and has no audit-preserving deletion workflow.

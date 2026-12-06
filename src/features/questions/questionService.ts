@@ -50,6 +50,17 @@ export type DashboardSummary = {
 
 export type ExplanationStepDraft = { title: string; content: string }
 
+export type QuestionListFilters = {
+  mode?: 'all' | 'mine' | 'help'
+  userId?: string
+  subjectId?: string | null
+  topicId?: string | null
+  difficulty?: Difficulty | null
+  unanswered?: boolean
+  search?: string
+  sort?: 'newest' | 'highest_xp' | 'easiest'
+}
+
 function client(): SupabaseClient<Database> {
   if (!supabase) throw new Error('Supabase is not configured. Add the local Supabase API URL and publishable key to .env.')
   return supabase
@@ -125,10 +136,26 @@ function mapQuestion(
   }
 }
 
-export async function listQuestions(offset = 0, pageSize = 100): Promise<QuestionCardData[]> {
+export async function listQuestions(offset = 0, pageSize = 100, filters: QuestionListFilters = {}): Promise<QuestionCardData[]> {
   const db = client()
+  let questionQuery = db.from('questions').select('*')
+  if (filters.sort === 'highest_xp') questionQuery = questionQuery.order('xp_reward', { ascending: false })
+  else if (filters.sort === 'easiest') questionQuery = questionQuery.order('xp_reward', { ascending: true })
+  else questionQuery = questionQuery.order('created_at', { ascending: false })
+  if (filters.mode === 'mine' && filters.userId) questionQuery = questionQuery.eq('author_id', filters.userId)
+  if (filters.mode === 'help' && filters.userId) questionQuery = questionQuery.neq('author_id', filters.userId).in('status', ['open', 'answered'])
+  if (filters.unanswered) questionQuery = questionQuery.eq('status', 'open')
+  if (filters.subjectId) questionQuery = questionQuery.eq('subject_id', filters.subjectId)
+  if (filters.topicId) questionQuery = questionQuery.eq('topic_id', filters.topicId)
+  if (filters.difficulty) questionQuery = questionQuery.eq('difficulty', filters.difficulty)
+  const search = filters.search?.trim().replace(/[\r\n]+/g, ' ').slice(0, 120)
+  if (search) {
+    const escaped = search.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+    const pattern = `"%${escaped}%"`
+    questionQuery = questionQuery.or(`title.ilike.${pattern},description.ilike.${pattern}`)
+  }
   const [questionResult, catalog] = await Promise.all([
-    db.from('questions').select('*').order('created_at', { ascending: false }).range(offset, offset + pageSize - 1),
+    questionQuery.range(offset, offset + pageSize - 1),
     loadCatalog(db),
   ])
   if (questionResult.error) fail(questionResult.error)
@@ -223,6 +250,20 @@ export async function createQuestion(draft: QuestionDraft, authorId: string): Pr
   }
   const { error } = await client().from('questions').insert(insert)
   if (error) fail(error)
+}
+
+export async function updateQuestion(questionId: string, draft: QuestionDraft, authorId: string): Promise<void> {
+  const { data, error } = await client().from('questions').update({
+    title: draft.title.trim(),
+    description: draft.description.trim(),
+    subject_id: draft.subject_id,
+    topic_id: draft.topic_id,
+    difficulty: draft.difficulty,
+    academic_level: draft.academic_level,
+    attempt: draft.attempt?.trim() || null,
+  }).eq('id', questionId).eq('author_id', authorId).select('id').maybeSingle()
+  if (error) fail(error)
+  if (!data) throw new Error('Only the owner can edit a question that is still open and has no explanations.')
 }
 
 export async function submitExplanation(

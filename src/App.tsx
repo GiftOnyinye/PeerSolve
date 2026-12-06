@@ -1,67 +1,145 @@
-import { useEffect, useState } from 'react'
-import { Activity, ArrowRight, Award, Bell, BookOpen, Check, CheckCircle2, ChevronDown, CircleHelp, Flame, FlaskConical, GraduationCap, Home, Lightbulb, LogOut, Menu, MessageCircle, MoreHorizontal, Pencil, Plus, Search, ShieldCheck, Sparkles, ThumbsUp, Trophy, Users, X, Zap } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ArrowRight, BookOpen, Check, CheckCircle2, ChevronDown, CircleHelp, FlaskConical, GraduationCap, Home, Lightbulb, LogOut, Menu, MessageCircle, Plus, Search, ShieldCheck, Sparkles, Trophy, Users, Zap } from 'lucide-react'
 import { useAuth } from './auth/AuthProvider'
+import { AchievementsWorkspace, LeaderboardUnavailable, ModerationWorkspace, NotificationCenter, ProfileWorkspace, RecentActivity } from './features/community/CommunityPanels'
+import { getRecentActivity, type ActivityItem } from './features/community/communityService'
 import { AskQuestionModal, QuestionsWorkspace } from './features/questions/QuestionsWorkspace'
 import { getDashboardSummary, type DashboardSummary } from './features/questions/questionService'
+import { getQuestionIdFromPath, getQuestionReturnPath, getSectionForPath, isKnownAppPath, pathForSection, type AppSection } from './lib/navigation'
 
-const tabs = [{ label: 'Home', icon: Home }, { label: 'Explore questions', icon: Search }, { label: 'My questions', icon: BookOpen }, { label: 'Answer questions', icon: MessageCircle }, { label: 'Leaderboard', icon: Trophy }, { label: 'Achievements', icon: Award }, { label: 'My profile', icon: Users }]
+const baseTabs: { label: AppSection; icon: typeof Home }[] = [
+  { label: 'Home', icon: Home },
+  { label: 'Explore questions', icon: Search },
+  { label: 'My questions', icon: BookOpen },
+  { label: 'Answer questions', icon: MessageCircle },
+  { label: 'Leaderboard', icon: Trophy },
+  { label: 'Achievements', icon: Lightbulb },
+  { label: 'My profile', icon: Users },
+]
+
 function App() {
   const { profile, user, signOut } = useAuth()
-  const [active, setActive] = useState('Home')
+  const [location, setLocation] = useState(() => ({ pathname: window.location.pathname, search: window.location.search }))
   const [showAsk, setShowAsk] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
+  const [summary, setSummary] = useState<DashboardSummary | null>(null)
+  const [summaryLoading, setSummaryLoading] = useState(false)
+  const [summaryError, setSummaryError] = useState('')
+  const [summaryRetry, setSummaryRetry] = useState(0)
+  const [activity, setActivity] = useState<ActivityItem[]>([])
+  const [activityLoading, setActivityLoading] = useState(false)
+  const [activityError, setActivityError] = useState('')
+  const [activityRetry, setActivityRetry] = useState(0)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [toast, setToast] = useState('')
-  const [noticeOpen, setNoticeOpen] = useState(false)
-  const [summary, setSummary] = useState<DashboardSummary | null>(null)
-  const notify = (message: string) => { setToast(message); window.setTimeout(() => setToast(''), 2600) }
-  const handleQuestionCreated = () => { setShowAsk(false); setRefreshKey(value => value + 1); setActive('My questions'); notify('Your question is live on the bounty board') }
+
+  const active = useMemo(() => getSectionForPath(location.pathname), [location.pathname])
+  const selectedQuestionId = useMemo(() => getQuestionIdFromPath(location.pathname), [location.pathname])
+  const tabs = useMemo(() => profile?.role === 'moderator'
+    ? [...baseTabs.filter(tab => tab.label !== 'Leaderboard' && tab.label !== 'Achievements'), { label: 'Moderation' as const, icon: ShieldCheck }]
+    : baseTabs, [profile?.role])
   const workspaceMode = active === 'My questions' ? 'mine' : active === 'Answer questions' ? 'help' : 'all'
+
+  const notify = useCallback((message: string) => {
+    setToast(message)
+    window.setTimeout(() => setToast(''), 2600)
+  }, [])
+
+  const navigatePath = useCallback((path: string, replace = false) => {
+    if (replace) window.history.replaceState({}, document.title, path)
+    else if (`${window.location.pathname}${window.location.search}` !== path) window.history.pushState({}, document.title, path)
+    setLocation({ pathname: window.location.pathname, search: window.location.search })
+  }, [])
+
+  const navigateSection = useCallback((section: AppSection) => navigatePath(pathForSection(section)), [navigatePath])
+  const navigateQuestion = useCallback((questionId: string | null) => {
+    if (questionId) {
+      const from = selectedQuestionId ? getQuestionReturnPath(location.search) : pathForSection(active)
+      navigatePath(`/questions/${encodeURIComponent(questionId)}?from=${encodeURIComponent(from)}`)
+      return
+    }
+    navigatePath(getQuestionReturnPath(location.search))
+  }, [active, location.search, navigatePath, selectedQuestionId])
+
+  useEffect(() => {
+    const onPopState = () => setLocation({ pathname: window.location.pathname, search: window.location.search })
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
+
+  useEffect(() => {
+    if (!isKnownAppPath(location.pathname)) navigatePath('/', true)
+  }, [location.pathname, navigatePath])
 
   useEffect(() => {
     if (!user) return
-    let activeRequest = true
-    getDashboardSummary(user.id).then(value => { if (activeRequest) setSummary(value) }).catch(() => { if (activeRequest) setSummary(null) })
-    return () => { activeRequest = false }
-  }, [user?.id, refreshKey])
+    let current = true
+    setSummaryLoading(true)
+    setSummaryError('')
+    getDashboardSummary(user.id).then(value => { if (current) setSummary(value) })
+      .catch(caught => { if (current) setSummaryError(caught instanceof Error ? caught.message : 'Your contribution summary could not be loaded.') })
+      .finally(() => { if (current) setSummaryLoading(false) })
+    return () => { current = false }
+  }, [user?.id, refreshKey, summaryRetry])
+
+  useEffect(() => {
+    if (!user) return
+    let current = true
+    setActivityLoading(true)
+    setActivityError('')
+    getRecentActivity(user.id).then(rows => { if (current) setActivity(rows) })
+      .catch(caught => { if (current) setActivityError(caught instanceof Error ? caught.message : 'Your recent activity could not be loaded.') })
+      .finally(() => { if (current) setActivityLoading(false) })
+    return () => { current = false }
+  }, [user?.id, refreshKey, activityRetry])
+
+  const handleQuestionCreated = () => {
+    setShowAsk(false)
+    setRefreshKey(value => value + 1)
+    navigateSection('My questions')
+    notify('Your question is live on the bounty board')
+  }
+
+  const initials = (profile?.display_name || 'S').trim().split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase()
+  const studentCanAsk = profile?.role === 'student'
 
   return <div className="app-shell">
     <aside className={`sidebar ${mobileMenu ? 'sidebar-open' : ''}`}>
       <div className="brand"><div className="brand-mark"><span className="brand-p">P</span><span className="brand-s">S</span></div><span>peer<span className="brand-accent">solve</span></span></div>
-      <button className="school-switch"><span className="school-emblem"><GraduationCap size={16}/></span><span className="school-copy"><b>Student community</b><small>PeerSolve learning space</small></span><ChevronDown size={15} className="muted"/></button>
+      <div className="school-switch"><span className="school-emblem"><GraduationCap size={16}/></span><span className="school-copy"><b>Your learning space</b><small>Questions and explanations</small></span><ChevronDown size={15} className="muted"/></div>
       <div className="nav-caption">YOUR SPACE</div>
-      <nav className="side-nav">{tabs.map(({label, icon: Icon}) => <button key={label} className={`nav-item ${active === label ? 'active' : ''}`} onClick={() => {setActive(label); setMobileMenu(false)}}><Icon size={18}/><span>{label}</span>{label === 'Answer questions' && <i className="nav-count">12</i>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="streak-card"><div className="streak-top"><span className="streak-icon"><Flame size={17} fill="currentColor"/></span><b>Learning together</b><MoreHorizontal size={17}/></div><p>Ask a question or share<br/><strong>a thoughtful explanation.</strong></p><div className="streak-days"><span className="done">Q</span><span className="done">A</span><span className="today">S</span><span>Q</span><span>A</span><span>Q</span><span>A</span></div></div><button className="profile-mini"><div className="avatar avatar-me">{(profile?.display_name || 'S').split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase()}</div><span><b>{profile?.display_name || 'Student'}</b><small>{profile?.academic_level || 'PeerSolve student'}</small></span><MoreHorizontal size={18}/></button></div>
+      <nav className="side-nav" aria-label="Main navigation">{tabs.map(({ label, icon: Icon }) => <button key={label} type="button" className={`nav-item ${active === label ? 'active' : ''}`} aria-current={active === label ? 'page' : undefined} onClick={() => { navigateSection(label); setMobileMenu(false) }}><Icon size={18}/><span>{label}</span></button>)}</nav>
+      <div className="sidebar-bottom"><div className="streak-card"><div className="streak-top"><span className="streak-icon"><Sparkles size={17}/></span><b>Learning together</b></div><p>Ask a question or share<br/><strong>a thoughtful explanation.</strong></p><div className="streak-days" aria-hidden="true"><span>Q</span><span>A</span><span>Q</span><span>A</span><span>Q</span><span>A</span><span>Q</span></div></div><div className="profile-mini"><div className="avatar avatar-me">{initials}</div><span><b>{profile?.display_name || 'Student'}</b><small>{profile?.academic_level || (profile?.role === 'moderator' ? 'Community moderator' : 'PeerSolve student')}</small></span></div></div>
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><button className="icon-button mobile-menu-button" onClick={() => setMobileMenu(!mobileMenu)} aria-label="Open navigation"><Menu size={20}/></button><div className="breadcrumbs">My space <span>/</span> <b>{active}</b></div><div className="top-actions"><span className="today-date">PeerSolve student space</span><button className="icon-button notification-btn" onClick={() => setNoticeOpen(!noticeOpen)} aria-label="Notifications"><Bell size={19}/><i/></button><button className="top-avatar" aria-label="Signed-in student">{(profile?.display_name || 'S').split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase()}</button><button className="icon-button signout-button" onClick={() => { void signOut().catch(() => notify('Could not sign out. Check your connection and retry.')) }} aria-label="Sign out"><LogOut size={17}/></button></div>{noticeOpen && <div className="notification-pop"><div className="pop-head"><b>Notifications</b><button onClick={()=>setNoticeOpen(false)}><X size={16}/></button></div><div className="notice-row"><span className="notice-icon violet"><MessageCircle size={15}/></span><p><b>Your question board is ready</b><small>Browse questions and share clear explanations.</small></p></div><button className="view-all" onClick={()=>setNoticeOpen(false)}>Close</button></div>}</header>
+      <header className="topbar"><button type="button" className="icon-button mobile-menu-button" onClick={() => setMobileMenu(value => !value)} aria-label={mobileMenu ? 'Close navigation' : 'Open navigation'} aria-expanded={mobileMenu}><Menu size={20}/></button><div className="breadcrumbs">My space <span>/</span> <b>{active}</b></div><div className="top-actions"><span className="today-date">PeerSolve student space</span>{user && <NotificationCenter userId={user.id} refreshKey={refreshKey} onOpenQuestion={id => navigateQuestion(id)} onNotify={notify}/>}<button className="top-avatar" aria-label={`Signed in as ${profile?.display_name || 'student'}`}>{initials}</button><button type="button" className="icon-button signout-button" onClick={() => { void signOut().catch(() => notify('Could not sign out. Please try again.')) }} aria-label="Sign out"><LogOut size={17}/></button></div></header>
       <div className="page-content">
-        {active === 'Leaderboard' ? <Leaderboard /> : active === 'Achievements' ? <Achievements /> : active === 'My profile' ? <Profile /> : active === 'Home' ? <>
-          <section className="welcome-row"><div><div className="eyebrow"><Sparkles size={13}/> {profile?.role === 'moderator' ? 'COMMUNITY MODERATION' : 'YOUR LEARNING SPACE'}</div><h1>{profile?.role === 'moderator' ? 'Moderator review' : `Welcome, ${profile?.display_name.split(' ')[0] || 'Student'}`} <span className="wave">✦</span></h1><p>{profile?.role === 'moderator' ? 'Review questions and remove explanations that need moderator attention.' : 'Your next breakthrough might be one question away.'}</p></div>{profile?.role === 'student' && <button className="primary-button" onClick={() => setShowAsk(true)}><Plus size={18}/> Post a question</button>}</section>
-          <section className="stats-row"><Stat icon={<Zap size={18}/>} value={profile?.xp.toLocaleString() ?? '—'} label="Total XP" tone="gold" foot="XP awards are server controlled"/><Stat icon={<CircleHelp size={18}/>} value={summary?.questionsPosted.toString() ?? '—'} label="Questions posted" tone="purple" foot="Your questions"/><Stat icon={<CheckCircle2 size={18}/>} value={summary?.questionsSolved.toString() ?? '—'} label="Questions solved" tone="green" foot="Accepted answers"/><Stat icon={<Lightbulb size={18}/>} value={summary?.explanationsSubmitted.toString() ?? '—'} label="Explanations" tone="blue" foot="Step-by-step responses"/></section>
-          <div className="dashboard-grid"><div className="dashboard-main"><section className="quick-section"><div className="section-heading"><div><h2>{profile?.role === 'moderator' ? 'Moderation tools' : 'Make a little progress'}</h2><p>{profile?.role === 'moderator' ? 'Browse community content and review explanations.' : 'Small steps add up to big breakthroughs.'}</p></div></div><div className="quick-actions">{profile?.role === 'student' && <button className="quick-card ask-card" onClick={() => setShowAsk(true)}><span className="quick-icon violet-bg"><Plus size={19}/></span><span><b>Ask a question</b><small>Get unstuck, together</small></span><ArrowRight size={17}/></button>}<button className="quick-card help-card" onClick={() => setActive('Answer questions')}><span className="quick-icon mint-bg"><Lightbulb size={19}/></span><span><b>{profile?.role === 'moderator' ? 'Review explanations' : 'Help someone'}</b><small>{profile?.role === 'moderator' ? 'Browse open questions' : 'Share what you know'}</small></span><ArrowRight size={17}/></button><button className="quick-card topic-card" onClick={() => setActive('Explore questions')}><span className="quick-icon peach-bg"><FlaskConical size={19}/></span><span><b>Explore questions</b><small>Find community content</small></span><ArrowRight size={17}/></button></div></section>
-            <QuestionsWorkspace mode="all" currentUserId={user?.id ?? ''} currentRole={profile?.role ?? 'student'} refreshKey={refreshKey} embedded onAsk={() => setShowAsk(true)} onNotify={notify}/>
-          </div><aside className="right-rail"><div className="level-card"><div className="level-top"><div><span className="tiny-label">YOUR JOURNEY</span><h3>Keep learning, {profile?.display_name.split(' ')[0] || 'Student'}!</h3></div><span className="level-badge"><Zap size={14} fill="currentColor"/> {profile?.xp.toLocaleString() ?? 0} XP</span></div><p>Your current XP is read from your student profile.<br/><b>New XP awards are not part of this phase.</b></p><div className="progress-track"><span style={{width:'0%'}}/></div><div className="progress-label"><span>Current XP</span><span>No level awards here</span></div><div className="level-divider"/><div className="level-foot"><span className="avatar-stack"><i className="stack-a">Q</i><i className="stack-b">A</i><i className="stack-c">S</i></span><span>in your community<br/><b>learning together</b></span><ArrowRight size={15}/></div></div>
-              <div className="activity-card"><div className="rail-heading"><h3>PeerSolve workflow</h3><button className="icon-quiet" aria-label="Workflow details"><MoreHorizontal size={18}/></button></div><div className="activity-item"><span className="activity-icon yellow"><BookOpen size={15}/></span><div><b>Post a question</b><small>Set its subject and difficulty</small></div></div><div className="activity-item"><span className="activity-icon lilac"><Lightbulb size={15}/></span><div><b>Share each step</b><small>Help another student understand</small></div></div><div className="activity-item"><span className="activity-icon mint"><ThumbsUp size={15}/></span><div><b>Mark helpful</b><small>Question owners can accept an answer</small></div></div><p className="demo-note">XP awards and AI review are not implemented.</p></div>
-              <div className="community-card"><div className="community-icon"><Users size={17}/></div><div><b>Better, together.</b><p>Every explanation makes<br/>our community stronger.</p><button onClick={()=>setActive('Explore questions')}>Explore questions <ArrowRight size={13}/></button></div></div>
+        {active === 'Leaderboard' ? <LeaderboardUnavailable/>
+          : active === 'Achievements' && user ? <AchievementsWorkspace userId={user.id}/>
+          : active === 'My profile' && profile ? <ProfileWorkspace profile={profile} summary={summary} summaryLoading={summaryLoading} summaryError={summaryError} onRetrySummary={() => setSummaryRetry(value => value + 1)} onNotify={notify}/>
+          : active === 'Moderation' ? <ModerationWorkspace currentRole={profile?.role ?? 'student'} onNotify={notify}/>
+          : active === 'Home' ? <>
+            <section className="welcome-row"><div><div className="eyebrow"><Sparkles size={13}/> {profile?.role === 'moderator' ? 'COMMUNITY MODERATION' : 'YOUR LEARNING SPACE'}</div><h1>{profile?.role === 'moderator' ? 'Welcome, moderator' : `Welcome, ${profile?.display_name.split(' ')[0] || 'Student'}`} <span className="wave">✦</span></h1><p>{profile?.role === 'moderator' ? 'Review reports and help keep the learning space safe.' : 'Your next breakthrough might be one question away.'}</p></div>{studentCanAsk && <button className="primary-button" onClick={() => setShowAsk(true)}><Plus size={18}/> Post a question</button>}</section>
+              <section className="stats-row" aria-label="Your contribution summary"><Stat icon={<Zap size={18}/>} value={profile?.xp.toLocaleString() ?? '—'} label="Stored XP" tone="gold" foot="No new XP awards are active" loading={false}/><Stat icon={<CircleHelp size={18}/>} value={summaryLoading ? '…' : summaryError ? '—' : String(summary?.questionsPosted ?? 0)} label="Questions posted" tone="purple" foot="Your questions" loading={summaryLoading}/><Stat icon={<CheckCircle2 size={18}/>} value={summaryLoading ? '…' : summaryError ? '—' : String(summary?.questionsSolved ?? 0)} label="Questions solved" tone="green" foot="Accepted answers" loading={summaryLoading}/><Stat icon={<Lightbulb size={18}/>} value={summaryLoading ? '…' : summaryError ? '—' : String(summary?.explanationsSubmitted ?? 0)} label="Explanations" tone="blue" foot="Step-by-step responses" loading={summaryLoading}/></section>
+            {summaryError && <div className="dashboard-error" role="alert"><span>{summaryError}</span><button type="button" className="text-button" onClick={() => setSummaryRetry(value => value + 1)}>Retry</button></div>}
+            <div className="dashboard-grid"><div className="dashboard-main"><section className="quick-section"><div className="section-heading"><div><h2>{profile?.role === 'moderator' ? 'Moderation tools' : 'Make a little progress'}</h2><p>{profile?.role === 'moderator' ? 'Review reports from the community.' : 'Small steps add up to big breakthroughs.'}</p></div></div><div className="quick-actions">{studentCanAsk && <button className="quick-card ask-card" onClick={() => setShowAsk(true)}><span className="quick-icon violet-bg"><Plus size={19}/></span><span><b>Ask a question</b><small>Get unstuck, together</small></span><ArrowRight size={17}/></button>}<button className="quick-card help-card" onClick={() => navigateSection('Answer questions')}><span className="quick-icon mint-bg"><Lightbulb size={19}/></span><span><b>{profile?.role === 'moderator' ? 'Review content' : 'Help someone'}</b><small>{profile?.role === 'moderator' ? 'Open moderation reports' : 'Share what you know'}</small></span><ArrowRight size={17}/></button><button className="quick-card topic-card" onClick={() => navigateSection('Explore questions')}><span className="quick-icon peach-bg"><FlaskConical size={19}/></span><span><b>Explore questions</b><small>Find community content</small></span><ArrowRight size={17}/></button></div></section>
+              <QuestionsWorkspace mode="all" currentUserId={user?.id ?? ''} currentRole={profile?.role ?? 'student'} refreshKey={refreshKey} embedded selectedQuestionId={selectedQuestionId} onNavigateQuestion={navigateQuestion} onAsk={() => setShowAsk(true)} onNotify={notify}/>
+            </div><aside className="right-rail"><div className="level-card"><div className="level-top"><div><span className="tiny-label">YOUR CONTRIBUTION</span><h3>{profile?.display_name.split(' ')[0] || 'Student'}</h3></div><span className="level-badge"><Zap size={14} fill="currentColor"/> {profile?.xp.toLocaleString() ?? 0} XP</span></div><p>Your stored XP is shown from your profile.<br/><b>New XP awards are not active.</b></p><div className="level-divider"/><div className="level-foot"><span className="avatar-stack"><i className="stack-a">Q</i><i className="stack-b">A</i><i className="stack-c">S</i></span><span>in your community<br/><b>learning together</b></span><ArrowRight size={15}/></div></div>
+              <RecentActivity items={activity} loading={activityLoading} error={activityError} onRetry={() => setActivityRetry(value => value + 1)} onOpenQuestion={id => navigateQuestion(id)}/>
+              <div className="community-card"><div className="community-icon"><Users size={17}/></div><div><b>Better, together.</b><p>Every explanation makes<br/>our community stronger.</p><button onClick={() => navigateSection('Explore questions')}>Explore questions <ArrowRight size={13}/></button></div></div>
             </aside></div>
-        </> : <QuestionsWorkspace mode={workspaceMode} currentUserId={user?.id ?? ''} currentRole={profile?.role ?? 'student'} refreshKey={refreshKey} onAsk={() => setShowAsk(true)} onNotify={notify}/>}
+          </> : <QuestionsWorkspace mode={workspaceMode} currentUserId={user?.id ?? ''} currentRole={profile?.role ?? 'student'} refreshKey={refreshKey} selectedQuestionId={selectedQuestionId} onNavigateQuestion={navigateQuestion} onAsk={() => setShowAsk(true)} onNotify={notify}/>}
       </div>
-      <nav className="mobile-nav">{tabs.slice(0,5).map(({label,icon:Icon})=><button className={active===label?'selected':''} key={label} onClick={()=>setActive(label)}><Icon size={19}/><span>{label.split(' ')[0]}</span></button>)}</nav>
+      <nav className="mobile-nav" aria-label="Mobile navigation">{tabs.slice(0, 5).map(({ label, icon: Icon }) => <button type="button" className={active === label ? 'selected' : ''} aria-current={active === label ? 'page' : undefined} key={label} onClick={() => navigateSection(label)}><Icon size={19}/><span>{label.split(' ')[0]}</span></button>)}</nav>
     </main>
-    {profile?.role === 'student' && user && <AskQuestionModal open={showAsk} userId={user.id} profile={profile} onClose={() => setShowAsk(false)} onCreated={handleQuestionCreated}/>}
-    {toast && <div className="toast"><Check size={17}/>{toast}</div>}
+    {studentCanAsk && user && <AskQuestionModal open={showAsk} userId={user.id} profile={profile} onClose={() => setShowAsk(false)} onCreated={handleQuestionCreated}/>}
+    {toast && <div className="toast" role="status"><Check size={17}/>{toast}</div>}
   </div>
 }
 
-
-function Leaderboard(){return <div className="subpage"><div className="eyebrow"><Trophy size={14}/> COMMUNITY SPOTLIGHT</div><h1>Leaderboard</h1><p className="subpage-intro">Celebrating students who make learning better for everyone.</p><div className="leader-toolbar"><div className="leader-tabs"><button className="on">My school</button><button>My country</button><button>Global</button></div><select><option>This week</option><option>All time</option></select></div><div className="leader-card"><div className="leader-header"><span>RANK</span><span>STUDENT</span><span>LEVEL</span><span>XP THIS WEEK</span></div>{[{rank:'1',name:'Tomi K.',school:'Kings College Lagos',avatar:'TK',tone:'blue',level:'Peer Mentor',xp:'860',medal:'gold'},{rank:'2',name:'Chika N.',school:'Kings College Lagos',avatar:'CN',tone:'green',level:'Peer Mentor',xp:'720',medal:'silver'},{rank:'3',name:'Gift O. (you)',school:'Kings College Lagos',avatar:'GO',tone:'me',level:'Problem Solver',xp:'540',medal:'bronze'},{rank:'4',name:'Amara O.',school:'Kings College Lagos',avatar:'AO',tone:'coral',level:'Contributor',xp:'420',medal:''},{rank:'5',name:'Jide M.',school:'Kings College Lagos',avatar:'JM',tone:'purple',level:'Contributor',xp:'385',medal:''}].map(x=><div className={`leader-row ${x.name.includes('you')?'you-row':''}`} key={x.rank}><span className={`rank ${x.medal}`}>{x.rank==='1'?'♛':x.rank}</span><span className="leader-person"><i className={`avatar avatar-${x.tone}`}>{x.avatar}</i><span><b>{x.name}</b><small>{x.school}</small></span></span><span className="level-name">{x.level}</span><b className="leader-xp"><Zap size={14} fill="currentColor"/>{x.xp}</b></div>)}</div><p className="demo-note"><Activity size={14}/> Demo leaderboard · sample community members</p></div>}
-
-function Stat({icon,value,label,tone,foot}:{icon:React.ReactNode;value:string;label:string;tone:string;foot:string}) { return <div className="stat-card"><span className={`stat-icon ${tone}`}>{icon}</span><div className="stat-copy"><b>{value}</b><span>{label}</span><small>{foot}</small></div><span className="stat-spark">↗</span></div> }
-
-function Achievements(){return <div className="subpage"><div className="eyebrow"><Award size={14}/> YOUR MILESTONES</div><h1>Achievements</h1><p className="subpage-intro">Every great explainer starts with one thoughtful answer.</p><div className="achievement-progress"><span className="achievement-icon"><Sparkles size={22}/></span><div><b>2 of 8 badges earned</b><p>Keep sharing what you know. Your next badge is close.</p><div className="progress-track"><span style={{width:'25%'}}/></div></div><span>25%</span></div><div className="badge-grid">{[{icon:'🌱',name:'First Helper',desc:'Submit your first explanation',done:true},{icon:'➗',name:'Math Explorer',desc:'Help 5 students with maths',done:true},{icon:'💡',name:'Problem Solver',desc:'Have 3 answers marked helpful',done:false},{icon:'🧪',name:'Science Specialist',desc:'Explain 5 science questions',done:false},{icon:'🤝',name:'Peer Mentor',desc:'Help 10 questions get solved',done:false},{icon:'🏆',name:'Community Champion',desc:'Earn 1,000 XP from helping',done:false}].map(b=><div className={`badge-card ${b.done?'earned':''}`} key={b.name}><span className="badge-emoji">{b.icon}</span><span className="badge-check">{b.done?<Check size={13}/>:<span>?</span>}</span><h3>{b.name}</h3><p>{b.desc}</p><small>{b.done?'UNLOCKED':'IN PROGRESS'}</small></div>)}</div></div>}
-
-function Profile(){return <div className="subpage"><div className="eyebrow"><Users size={14}/> YOUR PROFILE</div><div className="profile-cover"><div className="profile-avatar-large">GO</div><div><h1>Gift O.</h1><p>@gifto · Kings College Lagos</p></div><button className="outline-button"><Pencil size={15}/> Edit profile</button></div><div className="profile-columns"><div className="profile-panel"><h3>About Gift</h3><p>Year 10 student learning a little more every day. Happy to help with algebra and biology!</p><div className="profile-info"><span><GraduationCap size={16}/> Year 10</span><span><BookOpen size={16}/> Mathematics, Biology</span><span><ShieldCheck size={16}/> Profile visible to school</span></div></div><div className="profile-panel"><h3>Learning impact</h3><div className="impact-grid"><span><b>1,240</b><small>Total XP</small></span><span><b>6</b><small>Solved</small></span><span><b>14</b><small>Explanations</small></span></div></div></div></div>}
+function Stat({ icon, value, label, tone, foot, loading }: { icon: React.ReactNode; value: string; label: string; tone: string; foot: string; loading: boolean }) {
+  return <div className="stat-card" aria-busy={loading}><span className={`stat-icon ${tone}`}>{icon}</span><div className="stat-copy"><b>{value}</b><span>{label}</span><small>{foot}</small></div></div>
+}
 
 export default App

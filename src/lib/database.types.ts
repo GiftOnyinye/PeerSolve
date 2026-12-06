@@ -78,6 +78,54 @@ export type VoteRow = {
   created_at: string
 }
 
+export type BadgeRow = {
+  id: string
+  name: string
+  description: string
+  icon: string
+  xp_requirement: number
+}
+
+export type StudentBadgeRow = {
+  id: string
+  student_id: string
+  badge_id: string
+  earned_at: string
+}
+
+export type NotificationRow = {
+  id: string
+  recipient_id: string
+  type: string
+  message: string
+  related_question_id: string | null
+  is_read: boolean
+  created_at: string
+}
+
+export type ModerationReportStatus = 'open' | 'reviewing' | 'resolved' | 'dismissed'
+export type ModerationReportRow = {
+  id: string
+  reporter_id: string
+  reported_user_id: string | null
+  reported_content_type: string
+  reported_content_id: string
+  reason: string
+  status: ModerationReportStatus
+  created_at: string
+  reviewed_by: string | null
+  reviewed_at: string | null
+}
+
+export type XpTransactionRow = {
+  id: string
+  student_id: string
+  amount: number
+  reason: string
+  related_explanation_id: string | null
+  created_at: string
+}
+
 export type AuthorSummary = Pick<ProfileRow, 'id' | 'username' | 'display_name' | 'avatar_url'>
 
 type Table<Row, Insert, Update> = {
@@ -112,6 +160,11 @@ export interface Database {
       explanations: ProtectedTable<ExplanationRow>
       explanation_steps: ProtectedTable<ExplanationStepRow>
       votes: ProtectedTable<VoteRow>
+      badges: ProtectedTable<BadgeRow>
+      student_badges: ProtectedTable<StudentBadgeRow>
+      notifications: Table<NotificationRow, never, Pick<NotificationRow, 'is_read'>>
+      moderation_reports: ProtectedTable<ModerationReportRow>
+      xp_transactions: ProtectedTable<XpTransactionRow>
     }
     Views: Record<never, never>
     Functions: {
@@ -128,6 +181,14 @@ export interface Database {
       accept_question_explanation: { Args: { p_question_id: string; p_explanation_id: string }; Returns: undefined }
       delete_explanation: { Args: { p_explanation_id: string }; Returns: undefined }
       toggle_helpful_vote: { Args: { p_explanation_id: string }; Returns: boolean }
+      submit_moderation_report: {
+        Args: { p_content_type: 'question' | 'explanation'; p_content_id: string; p_category: 'spam' | 'harassment' | 'inappropriate' | 'misleading' | 'other'; p_reason: string }
+        Returns: boolean
+      }
+      review_moderation_report: {
+        Args: { p_report_id: string; p_status: 'reviewing' | 'resolved' | 'dismissed' }
+        Returns: undefined
+      }
     }
     Enums: {
       app_role: AppRole
